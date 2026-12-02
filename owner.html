@@ -202,6 +202,7 @@
       .modal-backdrop{padding:0}.modal{border-radius:0;max-height:100vh;min-height:100vh}.modal-body{padding:14px}
     }
   </style>
+<link rel="stylesheet" href="owner-ui-r1.css">
 </head>
 <body>
   <section id="gate" class="gate">
@@ -249,6 +250,7 @@
       <div class="sidebar-foot">
         <button id="refreshAllSideButton" class="side-btn" type="button">↻ 全データ更新</button>
         <button id="clearAdminCodeButton" class="side-btn" type="button">管理コードを削除</button>
+<a class="side-btn gy-guide" href="demo-guide.html" target="_blank" rel="noopener">操作ガイド・マニュアル</a>
       </div>
     </aside>
     <div id="drawerCover" class="drawer-cover"></div>
@@ -267,6 +269,7 @@
       </header>
 
       <div class="content">
+<button id="gyBack" class="btn btn-light gy-back hidden" type="button" data-jump="dashboard">← ダッシュボードに戻る</button>
         <section id="view-dashboard" class="view active">
           <div class="summary-grid">
             <button class="summary-card" data-jump="appointments"><span>本日の面談</span><strong id="sumTodayAppointments">0</strong><small>件</small></button>
@@ -331,7 +334,7 @@
             <button id="appointmentTodayButton" class="btn btn-light" type="button">今日</button>
             <button id="reloadAppointmentsButton" class="btn btn-light" type="button">再読み込み</button>
           </div>
-          <div id="appointmentsTable"></div>
+          <section class="gy-calendar" aria-label="面談カレンダー"><div class="gy-calbar"><button id="gyPrev" type="button">前へ</button><button id="gyNext" type="button">次へ</button><button data-gy-mode="day" aria-pressed="true" type="button">日</button><button data-gy-mode="week" aria-pressed="false" type="button">週</button><button data-gy-mode="month" aria-pressed="false" type="button">月</button></div><p class="gy-cal-note">面談一覧は選択日・状態フィルターに対応。カレンダーは全状態の登録件数を表示します。</p><p id="gyCalendarStatus" class="gy-cal-status" role="status"></p><div id="gyCalendarGrid"></div></section><div id="appointmentsTable"></div>
         </section>
 
         <section id="view-cases" class="view">
@@ -509,6 +512,7 @@
     document.addEventListener("DOMContentLoaded", init);
     function init(){
       bind();
+      gyInitCalendar();
       const q=new URL(location.href).searchParams;
       if(q.get("demo")==="1" && !DPRO_GYOSEI.getAdminCode()) DPRO_GYOSEI.setAdminCode("1234");
       const code=DPRO_GYOSEI.getAdminCode();
@@ -565,6 +569,9 @@
     function toggleMenu(){$("#sidebar").classList.toggle("open");$("#drawerCover").classList.toggle("show")}
     function closeMenu(){$("#sidebar").classList.remove("open");$("#drawerCover").classList.remove("show")}
     function showView(name){
+      if(name==='appointments' && State.currentView==='dashboard'){document.getElementById('appointmentDateFilter').value=today();gyMode='day';}
+      ++gySeq;
+      document.getElementById('gyBack').classList.toggle('hidden',name==='dashboard');
       State.currentView=name;
       $$(".view").forEach(v=>v.classList.toggle("active",v.id===`view-${name}`));
       $$(".nav button").forEach(b=>b.classList.toggle("active",b.dataset.view===name));
@@ -690,8 +697,8 @@
     }
     async function loadAppointments(show=false){
       if(show)showLoading(true,"面談予約を読み込んでいます…");
-      try{const date=val("appointmentDateFilter");const d=await DPRO_GYOSEI.apiFetch("/api/admin/appointments",{admin:true,params:date?{date}:null});State.appointments=d.appointments||[];renderAppointments();updateNavCounts();}
-      catch(e){toast(e.message||"面談予約を取得できませんでした。",true)}finally{if(show)showLoading(false)}
+      try{const date=val("appointmentDateFilter");const d=await DPRO_GYOSEI.apiFetch("/api/admin/appointments",{admin:true,params:date?{date}:null});State.appointments=d.appointments||[];State.appointmentsLoadedDate=date;renderAppointments();updateNavCounts();}
+      catch(e){State.appointmentsLoadedDate=null;State.appointments=[];renderAppointments();$("#appointmentsTable").textContent="面談予約を取得できませんでした。再読み込みしてください。";toast(e.message||"面談予約を取得できませんでした。",true)}finally{if(show)showLoading(false);if(State.currentView==="appointments")gyCalendarRefresh()}
     }
     function renderAppointments(){
       const st=val("appointmentStatusFilter"),rows=State.appointments.filter(a=>!st||a.status===st);
@@ -1042,6 +1049,16 @@
     function showLoading(show,text="読み込み中…"){$("#loading").classList.toggle("hidden",!show);setText("loadingText",text)}
     let toastTimer=null;
     function toast(message,error=false){const t=$("#toast");t.textContent=message;t.className=`toast${error?" error":""}`;clearTimeout(toastTimer);toastTimer=setTimeout(()=>t.classList.add("hidden"),3500);}
+/* Inserted within existing owner closure. Existing API and auth unchanged. */
+let gyMode='day',gySeq=0;
+const gyShift=(key,n)=>{const d=new Date(key+'T12:00:00Z');d.setUTCDate(d.getUTCDate()+n);return d.toISOString().slice(0,10)};
+const gyDays=(key,mode)=>{if(mode==='day')return [key];const d=new Date(key+'T12:00:00Z');if(mode==='week')return Array.from({length:7},(_,i)=>gyShift(key,i-d.getUTCDay()));const first=key.slice(0,7)+'-01';const next=new Date(first+'T12:00:00Z');next.setUTCMonth(next.getUTCMonth()+1);return Array.from({length:Math.round((next-new Date(first+'T12:00:00Z'))/86400000)},(_,i)=>gyShift(first,i));};
+function gyRenderCalendar(rows,failed=false){const root=document.getElementById('gyCalendarGrid');if(!root)return;const key=val('appointmentDateFilter')||today(),days=gyDays(key,gyMode);root.className=gyMode==='day'?'':'gy-grid';root.replaceChildren();const add=(tag,txt,cls)=>{const e=document.createElement(tag);e.textContent=txt;if(cls)e.className=cls;return e};if(gyMode!=='day'){for(const d of ['日','月','火','水','木','金','土'])root.append(add('div',d,'gy-wd'));if(gyMode==='month'){for(let i=0;i<new Date(days[0]+'T12:00:00Z').getUTCDay();i++)root.append(add('div','','gy-empty'))}}for(const date of days){const b=add('button','','gy-day');b.type='button';if(date===key)b.setAttribute('aria-current','date');if(date===today())b.classList.add('gy-current');b.append(add('b',date.slice(5).replace('-','/')));const n=rows.get(date);b.append(add('small',n===undefined?(failed?'未取得':'読込中'):n+'件'));b.onclick=()=>{gyMode='day';document.getElementById('appointmentDateFilter').value=date;gySetMode();loadAppointments(true)};root.append(b)} }
+function gySetMode(){document.querySelectorAll('[data-gy-mode]').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.gyMode===gyMode)))}
+async function gyCalendarRefresh(){const seq=++gySeq,key=val('appointmentDateFilter')||today(),days=gyDays(key,gyMode);const rows=new Map();const status=document.getElementById('gyCalendarStatus');gySetMode();gyRenderCalendar(rows);if(gyMode==='day'){if(State.appointmentsLoadedDate===key)rows.set(key,State.appointments.length);gyRenderCalendar(rows,true);status.textContent='日別の面談件数';return}status.textContent='日別APIから取得中（未取得日は件数を表示しません）';let failures=0;for(let i=0;i<days.length;i+=4){if(seq!==gySeq||State.currentView!=='appointments')return;await Promise.all(days.slice(i,i+4).map(async date=>{try{const d=await DPRO_GYOSEI.apiFetch('/api/admin/appointments',{admin:true,params:{date}});if(!Array.isArray(d.appointments))throw Error('invalid response');rows.set(date,d.appointments.length)}catch(e){failures++}}));if(seq!==gySeq||State.currentView!=='appointments')return;gyRenderCalendar(rows)}status.textContent=failures?`${failures}日分未取得。再読み込みしてください。`:'日別API取得済み。日付を押すと面談一覧を表示します。';gyRenderCalendar(rows,true)}
+function gyInitCalendar(){document.querySelectorAll('[data-gy-mode]').forEach(b=>b.onclick=()=>{gyMode=b.dataset.gyMode;gyCalendarRefresh()});document.getElementById('gyPrev').onclick=()=>gyMove(-1);document.getElementById('gyNext').onclick=()=>gyMove(1)}
+function gyMove(n){const field=document.getElementById('appointmentDateFilter'),key=field.value||today();if(gyMode==='month'){const d=new Date(key.slice(0,7)+'-01T12:00:00Z');d.setUTCMonth(d.getUTCMonth()+n);field.value=d.toISOString().slice(0,10)}else field.value=gyShift(key,n*(gyMode==='week'?7:1));loadAppointments(true)}
+
   })();
   </script>
 </body>
