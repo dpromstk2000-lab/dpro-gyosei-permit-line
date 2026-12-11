@@ -1,0 +1,123 @@
+name: GYOSEI R13C isolated browser QA
+on:
+  workflow_dispatch:
+  push:
+    branches: [gyosei-r13c-qa, main]
+    paths:
+      - '*.html'
+      - '.github/workflows/gyosei-r13c-isolated-qa.yml'
+  pull_request:
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  isolated-browser:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install test dependencies
+        run: |
+          pip install playwright pymupdf beautifulsoup4
+          python -m playwright install --with-deps chromium
+          sudo apt-get update -qq
+          sudo apt-get install -y fonts-noto-cjk
+      - name: Syntax and source QA
+        run: |
+          mkdir -p r13c-qa-evidence
+          git rev-parse HEAD | tee r13c-qa-evidence/source-sha.txt
+          python - <<'PYQA'
+          from pathlib import Path
+          from bs4 import BeautifulSoup
+          import subprocess,tempfile
+          files=['owner.html','owner-demo.html','owner-ipad.html','member.html','index.html','system-check.html','r13c-guide.html','r13c-print.html']
+          for f in files:
+              s=BeautifulSoup(Path(f).read_text(),'html.parser')
+              if f not in ['r13c-guide.html','r13c-print.html']:
+                  assert len(s.select('#r13c-entry'))==1, f
+                  assert len(s.select('#r13c-support .r13card'))==3, f
+              for sc in s.select('script:not([src])'):
+                  with tempfile.NamedTemporaryFile(suffix='.js',mode='w') as t:
+                      t.write(sc.string or sc.get_text());t.flush();subprocess.run(['node','--check',t.name],check=True)
+          assert "connect-src 'none'" in Path('owner-demo.html').read_text()
+          assert "form-action 'none'" in Path('owner-demo.html').read_text()
+          print('Syntax and static entrance checks: PASS')
+          PYQA
+      - name: Isolated Chromium and actual PDF QA
+        run: |
+          python -m http.server 8765 --bind 127.0.0.1 > /tmp/gyosei-server.log 2>&1 &
+          trap 'kill $! 2>/dev/null || true' EXIT
+          sleep 1
+          python - <<'PYQA'
+          from playwright.sync_api import sync_playwright
+          from pathlib import Path
+          import json,os,pymupdf as fitz
+          base=os.environ.get('QA_BASE','http://127.0.0.1:8765'); evidence=Path(os.environ.get('QA_OUT','r13c-qa-evidence'));evidence.mkdir(exist_ok=True,parents=True)
+          results=[];errors=[];blocked=[]
+          def check(name,fn):
+           try: fn();results.append({'name':name,'result':'PASS'})
+           except Exception as e: results.append({'name':name,'result':'FAIL','reason':str(e)[:400]});print('FAIL',name,str(e)[:200],flush=True)
+          def valid(p):
+           assert p.evaluate('document.documentElement.scrollWidth <= innerWidth+1'), 'horizontal overflow'
+          def route(r):
+           if r.request.url.startswith(base+'/') and r.request.method=='GET':r.continue_()
+           else:blocked.append({'method':r.request.method,'url':r.request.url.split('?')[0]});r.abort()
+          with sync_playwright() as pw:
+           b=pw.chromium.launch(args=['--no-sandbox']);
+           for width in [1440,768,390,320]:
+            c=b.new_context(viewport={'width':width,'height':900 if width>=768 else 740},has_touch=width<768);c.route('**/*',route);p=c.new_page();p.on('pageerror',lambda e:errors.append(str(e)));p.goto(base+'/owner-demo.html');p.fill('#code','1234');p.click('#login button');p.wait_for_selector('#title');
+            def popup():
+             assert p.locator('#r13c-entry').count()==1;assert p.locator('[data-go="guide"]').count()==0
+             p.click('#r13c-entry');assert p.locator('#r13c-support').evaluate('(e)=>e.open');assert p.locator('.r13card').count()==3
+             assert p.locator('.r13grid').evaluate('(e)=>getComputedStyle(e).gridTemplateColumns.split(" ").length')==(3 if width>=768 else 1);valid(p);p.screenshot(path=str(evidence/f'popup-{width}.png'));p.keyboard.press('Escape');assert not p.locator('#r13c-support').evaluate('(e)=>e.open')
+            check(f'popup {width}',popup)
+            def tabs():
+             p.click('#r13c-entry');
+             for sel,expected in [('#r13-guide','r13c-guide.html?role=owner'),('#r13-print','r13c-print.html?role=owner')]:
+              with p.expect_popup() as v:p.click(sel)
+              q=v.value;q.wait_for_load_state();assert expected in q.url;assert q.locator('[data-role="owner"]').get_attribute('aria-pressed')=='true';q.click('#close');p.wait_for_timeout(150);assert q.is_closed()
+             p.click('#r13c-close')
+            check(f'popup links {width}',tabs)
+            def tour():
+             p.locator('#nav [data-go="clients"]').click();p.fill('input[name="name"]','架空入力保持');start=p.evaluate('window.scrollY');p.click('#r13c-entry');p.click('#r13-tutorial');p.wait_for_selector('#r13c-tour');
+             for i in range(12):
+              p.wait_for_timeout(70);a=p.locator('#r13c-tour').bounding_box();t=p.locator('#title').bounding_box();assert a and t;assert a['x']>=0 and a['y']>=0 and a['x']+a['width']<=width+1 and a['y']+a['height']<=p.viewport_size['height']+1,(i,a)
+              assert min(a['x']+a['width'],t['x']+t['width'])<=max(a['x'],t['x']) or min(a['y']+a['height'],t['y']+t['height'])<=max(a['y'],t['y']),(i,a,t)
+              if i==0:
+               p.screenshot(path=str(evidence/f'tour-{width}.png'))
+               box=p.locator('#r13c-grip').bounding_box();p.mouse.move(box['x']+10,box['y']+10);p.mouse.down();p.mouse.move(box['x']+30,box['y']+80,steps=6);p.mouse.up()
+               if width<768:
+                box=p.locator('#r13c-grip').bounding_box();cdp=c.new_cdp_session(p);x=box['x']+10;y=box['y']+10;cdp.send('Input.dispatchTouchEvent',{'type':'touchStart','touchPoints':[{'x':x,'y':y}]});cdp.send('Input.dispatchTouchEvent',{'type':'touchMove','touchPoints':[{'x':x+10,'y':y+35}]});cdp.send('Input.dispatchTouchEvent',{'type':'touchEnd','touchPoints':[]});cdp.detach()
+              p.click('#r13-next')
+             assert p.locator('#r13c-tour').is_hidden();assert p.locator('#title').inner_text()=='顧客・法人';assert p.locator('input[name="name"]').input_value()=='架空入力保持'
+            check(f'12-step tour restore {width}',tour)
+            def role_tours():
+             for role in ['staff','member','request']:
+              p.locator(f'#nav [data-go="{role}"]').click();p.click('#r13c-entry');assert f'role={role}' in p.locator('#r13-guide').get_attribute('href');p.click('#r13-tutorial');p.wait_for_selector('#r13c-tour');assert p.locator('#r13-next').inner_text()=='完了';p.click('#r13-next');assert p.locator('#r13c-tour').is_hidden()
+            check(f'role mock tours {width}',role_tours)
+            c.close()
+           c=b.new_context(viewport={'width':1440,'height':900});c.route('**/*',route);p=c.new_page();p.on('pageerror',lambda e:errors.append(str(e)))
+           for role in ['owner','staff','member','request']:
+            def guide():
+             p.goto(base+'/r13c-guide.html?role='+role);assert p.locator(f'[data-role="{role}"]').get_attribute('aria-pressed')=='true';n=p.locator('#toc button').count();assert n>=6
+             for i in range(n):p.locator(f'#toc [data-idx="{i}"]').click();assert p.locator('#article h2').inner_text()
+             p.set_viewport_size({'width':320,'height':740});valid(p);p.select_option('#topic',str(n-1));assert 'FAQ' in p.locator('#article h2').inner_text();p.set_viewport_size({'width':1440,'height':900})
+            check('guide '+role,guide)
+            for kind in ['quick','detail']:
+             def printtest():
+              p.goto(base+'/r13c-print.html?role='+role);p.click('#'+kind);p.evaluate('() => { window.printCount=0; window.print=()=>{window.printCount++}; }');assert p.evaluate('window.printCount')==0, 'print counter must start at zero';p.click('#print');assert p.evaluate('window.printCount')==1, f'print count {p.evaluate("window.printCount")}'
+              file=evidence/f'{role}-{kind}.pdf';p.pdf(path=str(file),prefer_css_page_size=True,print_background=False);doc=fitz.open(file);assert len(doc)>=1, 'empty PDF';assert kind!='quick' or len(doc)==1, f'quick {len(doc)} pages';assert all(590<pg.rect.width<600 and 840<pg.rect.height<850 and len(pg.get_text().strip())>20 for pg in doc), f'PDF dimensions/text: {[(str(pg.rect),len(pg.get_text().strip())) for pg in doc]}';alltxt=''.join(pg.get_text() for pg in doc);assert 'DPRO GYOSEI' in alltxt, 'PDF title missing';doc[0].get_pixmap(matrix=fitz.Matrix(1,1)).save(str(evidence/f'{role}-{kind}.png'))
+             check(f'print {role} {kind}',printtest)
+           c.close();b.close()
+          summary={'results':results,'errors':errors,'blocked':blocked,'passed':sum(x['result']=='PASS' for x in results),'failed':sum(x['result']=='FAIL' for x in results),'scope':'local Chromium; no external API; print call interception + actual browser PDF'};(evidence/'qa.json').write_text(json.dumps(summary,ensure_ascii=False,indent=2));print(json.dumps({k:v for k,v in summary.items() if k!='results'},ensure_ascii=False));assert not summary['failed'] and not errors
+          PYQA
+      - name: Upload QA evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: gyosei-r13c-isolated-qa
+          path: r13c-qa-evidence/
+          if-no-files-found: warn

@@ -23,7 +23,10 @@
     footer{text-align:center;color:var(--muted);font-size:14px;padding:25px 12px}
     @media(max-width:640px){body{font-size:17px}.hero{padding-top:20px}.hero h1{margin-top:25px}.progress div{font-size:11px;padding:11px 2px}.progress div span{display:none}.step{padding:20px 16px}.category-grid{grid-template-columns:1fr}.category{min-height:auto}.two{grid-template-columns:1fr;gap:0}.slots{grid-template-columns:repeat(2,1fr)}.review-row{grid-template-columns:1fr;gap:1px}.review dt{font-size:14px}.actions{position:sticky;bottom:0;background:#fff;padding:10px 0 2px;z-index:3}.btn{padding:11px 14px}.btn-primary{min-width:150px}.seal{width:47px;height:47px}.brand strong{font-size:18px}}
   </style>
-</head>
+
+<style id="r13c-support-style">
+#r13c-entry{cursor:pointer;font:inherit;font-weight:750;border:1px solid #a7c9c5;border-radius:9px;padding:10px 14px;background:#eef7f5;color:#173f49;text-align:left;min-height:44px;max-width:100%}aside #r13c-entry{background:#29566c;color:white;border-color:#84a9ba;width:100%}#r13c-support{box-sizing:border-box;border:0;border-radius:18px;padding:22px;width:min(850px,calc(100% - 24px));max-width:100%;max-height:calc(100dvh - 24px);overflow:auto;color:#193247;background:white;box-shadow:0 12px 55px #0005;font:16px/1.5 system-ui,sans-serif;position:fixed;inset:0;margin:auto;height:fit-content;z-index:99999}#r13c-support::backdrop{background:#0008}#r13c-support h2{margin:0;font-size:23px}#r13c-support p{margin:6px 0 14px}#r13c-support .r13head{display:flex;align-items:center;justify-content:space-between;gap:8px}#r13c-support button,#r13c-support a{font:inherit;cursor:pointer}#r13c-close{border:1px solid #ccd7db;border-radius:8px;background:white;color:#193247;padding:8px 12px}#r13c-support .r13grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}#r13c-support .r13card{display:flex;flex-direction:column;gap:6px;border:1px solid;border-radius:12px;padding:16px;text-align:left;text-decoration:none;white-space:normal;min-width:0;overflow-wrap:anywhere}#r13c-support .r13card strong{font-size:17px}#r13c-support .r13card small{font-size:13px;color:inherit}#r13c-support .r13blue{background:#f3f8ff;border-color:#b5cde5;color:#17477b}#r13c-support .r13green{background:#f7fcf8;border-color:#b8d6c3;color:#174c3c}#r13c-support .r13yellow{background:#fffbf2;border-color:#e6cfaa;color:#745016}#r13c-support .r13hint{font-size:13px;color:#536970;margin:14px 0 0}#r13c-support :focus-visible,#r13c-entry:focus-visible{outline:3px solid #268d7d;outline-offset:2px}@media(max-width:650px){#r13c-support{padding:14px}#r13c-support .r13grid{grid-template-columns:1fr;gap:8px}#r13c-support .r13card{padding:10px;gap:3px}}.r13c-end{margin:12px 0;text-align:right}
+</style></head>
 <body>
   <header class="hero">
     <div class="hero-inner">
@@ -95,7 +98,7 @@
         <button class="btn btn-ghost" type="button" onclick="location.reload()">新しい相談を入力</button>
       </section>
     </section>
-    <footer><strong>DPRO行政書士事務所</strong><br>この画面だけで許可の可否を判断するものではありません。</footer>
+    <div class="r13c-end"><button type="button" id="r13c-entry" aria-haspopup="dialog">操作サポート</button></div><footer><strong>DPRO行政書士事務所</strong><br>この画面だけで許可の可否を判断するものではありません。</footer>
   </main>
 
   <div class="loading" id="loading"><div class="loading-card"><div class="spinner"></div><strong id="loadingText">読み込んでいます…</strong></div></div>
@@ -188,5 +191,5 @@
     function showLoading(show,text){$("#loading").classList.toggle('show',show);if(text)$("#loadingText").textContent=text}
     let toastTimer;function toast(msg,error){clearTimeout(toastTimer);const t=$("#toast");t.textContent=msg;t.className='toast show'+(error?' error':'');toastTimer=setTimeout(()=>t.classList.remove('show'),4200)}
   </script>
-</body>
+<dialog id="r13c-support" aria-labelledby="r13c-title"><div class="r13head"><h2 id="r13c-title">操作サポート</h2><button id="r13c-close" type="button">閉じる</button></div><p>目的に合わせてお選びください。</p><div class="r13grid"><a id="r13-guide" class="r13card r13blue" href="r13c-guide.html?role=request" target="_blank" rel="noopener noreferrer"><strong>役割別操作ガイド</strong><span>調べる｜必要な業務の手順を確認</span><small>別タブで開く ↗</small></a><a id="r13-tutorial" class="r13card r13green" href="owner-demo.html?screen=request&amp;tour=request" target="_blank" rel="noopener noreferrer"><strong>体験型チュートリアル</strong><span>覚える｜実際の画面で操作を学ぶ</span><small>独立公開DEMOを別タブで開く ↗</small></a><a id="r13-print" class="r13card r13yellow" href="r13c-print.html?role=request" target="_blank" rel="noopener noreferrer"><strong>印刷用操作マニュアル</strong><span>印刷する｜かんたん操作・詳細操作</span><small>別タブで開く ↗</small></a></div><p class="r13hint">体験は架空データ専用の独立DEMOです。実際の登録・通知・LINE送信は行いません。スタッフ・依頼者・相談受付は管理DEMO内の模擬画面で体験できます。</p></dialog><script id="r13c-support-script">(()=>{const d=document.getElementById('r13c-support'),b=document.getElementById('r13c-entry');b.addEventListener('click',()=>{if(!d.open){d.showModal();document.getElementById('r13c-close').focus()}});document.getElementById('r13c-close').addEventListener('click',()=>d.close());d.addEventListener('click',e=>{if(e.target===d){const r=d.getBoundingClientRect();if(e.clientX<r.left||e.clientX>r.right||e.clientY<r.top||e.clientY>r.bottom)d.close()}});d.addEventListener('close',()=>b.focus({preventScroll:true}));})();</script></body>
 </html>
