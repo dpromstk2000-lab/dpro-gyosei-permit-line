@@ -54,7 +54,7 @@ jobs:
           python - <<'PYQA'
           from playwright.sync_api import sync_playwright
           from pathlib import Path
-          import json,os,fitz
+          import json,os,pymupdf as fitz
           base=os.environ.get('QA_BASE','http://127.0.0.1:8765'); evidence=Path(os.environ.get('QA_OUT','r13c-qa-evidence'));evidence.mkdir(exist_ok=True,parents=True)
           results=[];errors=[];blocked=[]
           def check(name,fn):
@@ -108,8 +108,8 @@ jobs:
             check('guide '+role,guide)
             for kind in ['quick','detail']:
              def printtest():
-              p.goto(base+'/r13c-print.html?role='+role);p.click('#'+kind);p.evaluate('window.printCount=0;window.print=()=>window.printCount++');p.click('#print');assert p.evaluate('window.printCount')==1
-              file=evidence/f'{role}-{kind}.pdf';p.pdf(path=str(file),prefer_css_page_size=True,print_background=False);doc=fitz.open(file);assert len(doc)>=1;assert kind!='quick' or len(doc)==1, f'quick {len(doc)} pages';assert all(590<pg.rect.width<600 and 840<pg.rect.height<850 and len(pg.get_text().strip())>20 for pg in doc);alltxt=''.join(pg.get_text() for pg in doc);assert 'DPRO GYOSEI' in alltxt;doc[0].get_pixmap(matrix=fitz.Matrix(1,1)).save(str(evidence/f'{role}-{kind}.png'))
+              p.goto(base+'/r13c-print.html?role='+role);p.click('#'+kind);p.evaluate('() => { window.printCount=0; window.print=()=>{window.printCount++}; }');assert p.evaluate('window.printCount')==0, 'print counter must start at zero';p.click('#print');assert p.evaluate('window.printCount')==1, f'print count {p.evaluate("window.printCount")}'
+              file=evidence/f'{role}-{kind}.pdf';p.pdf(path=str(file),prefer_css_page_size=True,print_background=False);doc=fitz.open(file);assert len(doc)>=1, 'empty PDF';assert kind!='quick' or len(doc)==1, f'quick {len(doc)} pages';assert all(590<pg.rect.width<600 and 840<pg.rect.height<850 and len(pg.get_text().strip())>20 for pg in doc), f'PDF dimensions/text: {[(str(pg.rect),len(pg.get_text().strip())) for pg in doc]}';alltxt=''.join(pg.get_text() for pg in doc);assert 'DPRO GYOSEI' in alltxt, 'PDF title missing';doc[0].get_pixmap(matrix=fitz.Matrix(1,1)).save(str(evidence/f'{role}-{kind}.png'))
              check(f'print {role} {kind}',printtest)
            c.close();b.close()
           summary={'results':results,'errors':errors,'blocked':blocked,'passed':sum(x['result']=='PASS' for x in results),'failed':sum(x['result']=='FAIL' for x in results),'scope':'local Chromium; no external API; print call interception + actual browser PDF'};(evidence/'qa.json').write_text(json.dumps(summary,ensure_ascii=False,indent=2));print(json.dumps({k:v for k,v in summary.items() if k!='results'},ensure_ascii=False));assert not summary['failed'] and not errors
