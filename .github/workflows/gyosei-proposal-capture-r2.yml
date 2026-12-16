@@ -1,0 +1,162 @@
+name: GYOSEI proposal R2 isolated capture
+on:
+  push:
+    branches: [gyosei-proposal-capture-r2]
+    paths: ['.github/workflows/gyosei-proposal-capture-r2.yml']
+permissions:
+  contents: read
+concurrency:
+  group: gyosei-proposal-capture-r2
+  cancel-in-progress: false
+jobs:
+  capture:
+    if: github.ref == 'refs/heads/gyosei-proposal-capture-r2'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout capture branch for one-file change guard
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+          path: branch-check
+      - name: Verify branch and exact change scope
+        working-directory: branch-check
+        run: |
+          set -euo pipefail
+          fixed=c744f340d6227b962fe7304c603cb53105c8f3cf
+          test "$GITHUB_REF" = refs/heads/gyosei-proposal-capture-r2
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          git merge-base --is-ancestor "$fixed" HEAD
+          test "$(git diff --name-only "$fixed" HEAD)" = .github/workflows/gyosei-proposal-capture-r2.yml
+          test "$(git rev-list --count "$fixed"..HEAD)" = 1
+          git diff --check "$fixed" HEAD
+      - name: Checkout unchanged application source
+        uses: actions/checkout@v4
+        with:
+          ref: c744f340d6227b962fe7304c603cb53105c8f3cf
+          persist-credentials: false
+          path: source
+      - name: Checkout official cover at fixed revision
+        uses: actions/checkout@v4
+        with:
+          repository: dpromstk2000-lab/dpro-shop-official-site
+          ref: 702e4e499895033f143eb1a8543a6a2d55fcffa1
+          persist-credentials: false
+          sparse-checkout: systems/gyosei-r10-hero.webp
+          sparse-checkout-cone-mode: false
+          path: official
+      - name: Prepare dependencies (network allowed only for preparation)
+        run: |
+          set -euo pipefail
+          python -m pip install playwright==1.51.0 pillow
+          python -m playwright install --with-deps chromium
+          sudo apt-get update -qq
+          sudo apt-get install -y fonts-noto-cjk
+      - name: Verify source and prepare restricted local directory
+        run: |
+          set -euo pipefail
+          test "$(git -C source rev-parse HEAD)" = c744f340d6227b962fe7304c603cb53105c8f3cf
+          test "$(git -C source hash-object owner-demo.html)" = b708b89633f323679f9f5d230ef8bd5828542db3
+          grep -Fq "connect-src 'none'" source/owner-demo.html
+          grep -Fq "form-action 'none'" source/owner-demo.html
+          test "$(git -C official rev-parse HEAD)" = 702e4e499895033f143eb1a8543a6a2d55fcffa1
+          test "$(git -C official hash-object systems/gyosei-r10-hero.webp)" = 7e82ab27ac73c75a90df3ccb68f34751c0a34bc1
+          mkdir -p capture-local capture-evidence
+          cp source/owner-demo.html source/r13c-guide.html source/r13c-print.html capture-local/
+          cp official/systems/gyosei-r10-hero.webp capture-evidence/gyosei-r10-hero.webp
+          git -C source rev-parse HEAD > capture-evidence/source-sha.txt
+          git -C branch-check rev-parse HEAD > capture-evidence/branch-sha.txt
+          git -C official rev-parse HEAD > capture-evidence/cover-source-sha.txt
+      - name: Capture original isolated DEMO and check memory-only operations
+        run: |
+          set -euo pipefail
+          python -m http.server 8765 --bind 127.0.0.1 --directory capture-local > /tmp/gyosei-capture-http.log 2>&1 &
+          server=$!
+          trap 'kill "$server" 2>/dev/null || true' EXIT
+          sleep 1
+          python - <<'PY'
+          from pathlib import Path
+          from datetime import datetime, timezone
+          from urllib.parse import urlsplit
+          import hashlib, json, os
+          from PIL import Image
+          from playwright.sync_api import sync_playwright
+          out=Path('capture-evidence'); base='http://127.0.0.1:8765'
+          allowed={'/owner-demo.html','/r13c-guide.html','/r13c-print.html'}
+          expected={'dashboard':'ダッシュボード','today':'今日やること','inquiries':'新規相談','calendar':'面談カレンダー','appointments':'面談予約','cases':'案件一覧','clients':'顧客・法人','documents':'必要書類','deadlines':'期限・更新','messages':'LINE文面','settings':'事務所設定','staff':'スタッフiPad','member':'顧客マイページ','request':'相談受付','system':'SYSTEM CHECK'}
+          pages={'dashboard':[12,39],'today':[20],'inquiries':[13,14],'calendar':[10],'appointments':[9,11],'cases':[15,16],'clients':[17],'documents':[18,19],'deadlines':[21,22],'messages':[28],'settings':[29,30],'staff':[23,24],'member':[25,26,27],'request':[6,7,8],'system':[32],'login':[39],'support':[33,34],'tour':[33,34]}
+          images=[]; checks=[]; blocked=[]; errors=[]; allowed_get=[]
+          def check(name, ok):
+              checks.append({'name':name,'result':'PASS' if ok else 'FAIL'})
+              if not ok: print('FAIL',name,flush=True)
+          def route(r):
+              u=urlsplit(r.request.url)
+              if r.request.method=='GET' and u.scheme=='http' and u.netloc=='127.0.0.1:8765' and u.path in allowed:
+                  allowed_get.append(u.path); r.continue_()
+              else:
+                  blocked.append({'method':r.request.method,'origin':u.scheme+'://'+u.netloc,'path':u.path}); r.abort()
+          def capture(p,key,device,operation,role='owner',name=None,full=True):
+              p.evaluate('window.scrollTo(0,0)'); p.wait_for_timeout(120)
+              p.evaluate('document.fonts.ready')
+              filename=(name or key)+'-'+device+'.png'; f=out/filename
+              p.screenshot(path=str(f),full_page=full,animations='disabled')
+              with Image.open(f) as im: w,h=im.size
+              images.append({'file':filename,'sha256':hashlib.sha256(f.read_bytes()).hexdigest(),'source':'owner-demo.html','role':role,'screen':key,'operation':operation,'device':device,'viewport':p.viewport_size,'width':w,'height':h,'captured_utc':datetime.now(timezone.utc).isoformat(),'mode':'unchanged isolated DEMO; fictional memory-only data; local GET only','proposal_pages':pages[key]})
+              check('horizontal overflow '+filename,p.evaluate('document.documentElement.scrollWidth<=innerWidth+1'))
+          def login(p):
+              p.goto(base+'/owner-demo.html',wait_until='load'); p.fill('#code','1234'); p.click('#login button'); p.wait_for_selector('#title:visible'); check('login '+str(p.viewport_size),p.locator('#title').inner_text()==expected['dashboard'])
+          def go(p,k):
+              p.locator(f'#nav [data-go="{k}"]').click(); check('screen '+k+' '+str(p.viewport_size),p.locator('#title').inner_text()==expected[k]); p.evaluate('window.scrollTo(0,0)')
+          def context(b,w,h):
+              c=b.new_context(viewport={'width':w,'height':h},device_scale_factor=1,timezone_id='Asia/Tokyo',locale='ja-JP',service_workers='block'); c.route('**/*',route)
+              c.route_web_socket('**/*',lambda ws: (blocked.append({'method':'WEBSOCKET','origin':'blocked','path':''}),ws.close()))
+              p=c.new_page(); p.on('pageerror',lambda e:errors.append(str(e))); p.set_default_timeout(8000); return c,p
+          try:
+              with sync_playwright() as pw:
+                  b=pw.chromium.launch()
+                  c,p=context(b,1440,900)
+                  p.goto(base+'/owner-demo.html'); capture(p,'login','pc','initial login screen')
+                  p.fill('#code','0000');p.click('#login button');check('invalid code rejected',p.locator('#error').inner_text()!='')
+                  login(p)
+                  for k in expected:
+                      go(p,k)
+                      role=k if k in ['staff','member','request'] else 'owner'
+                      if k=='calendar':
+                          for m,n in [('month',28),('week',7),('day',1)]:
+                              p.locator(f'[data-act="mode"][data-id="{m}"]').click(); count=p.locator('[data-act="pick"]').count();check('calendar '+m,count>=n if m=='month' else count==n);capture(p,k,'pc','calendar mode '+m,role,'calendar-'+m)
+                      elif k=='messages':
+                          p.locator('[data-act="template"]').first.click();check('template displays',bool(p.locator('#template').input_value()));capture(p,k,'pc','template selected; no send',role)
+                      else: capture(p,k,'pc','navigation; initial fictional data',role)
+                  go(p,'dashboard');p.click('#r13c-entry');check('support 3 cards',p.locator('.r13card').count()==3 and p.locator('#r13c-support').evaluate('(e)=>e.open'));capture(p,'support','pc','open support dialog',full=False);p.click('#r13-tutorial');p.wait_for_selector('#r13c-tour:visible');capture(p,'tour','pc','start tutorial',full=False);p.click('#r13-end')
+                  # Closed in-memory actions only; never run original API-connected pages.
+                  go(p,'inquiries');p.locator('[data-act="makeCase"]').first.click();check('mock inquiry conversion','案件化済み' in p.locator('#content').inner_text());capture(p,'inquiries','pc','mock inquiry converted',name='inquiries-converted')
+                  go(p,'cases');check('converted case reflected','建設業許可の相談' in p.locator('#content').inner_text());p.locator('[data-act="apply"]').first.click();check('mock application status','申請済' in p.locator('#content').inner_text());capture(p,'cases','pc','mock application status updated',name='cases-applied')
+                  go(p,'documents');p.locator('[data-act="docDone"]').first.click();check('mock document checked','確認済み' in p.locator('#content').inner_text());capture(p,'documents','pc','mock document checked',name='documents-checked')
+                  go(p,'today');p.locator('[data-act="taskDone"]').first.click();check('mock task complete',p.locator('[data-act="taskDone"]').count()==0)
+                  go(p,'deadlines');p.locator('[data-act="deadlineDone"]').first.click();check('mock deadline complete',p.locator('[data-act="deadlineDone"]').count()==0)
+                  go(p,'member');p.locator('[data-act="change"]').first.click();check('mock member change reflected','変更依頼中' in p.locator('#content').inner_text());capture(p,'member','pc','mock change request',role='member',name='member-change')
+                  go(p,'appointments');check('mock admin sees change','変更依頼中' in p.locator('#content').inner_text())
+                  p.click('#logout');p.fill('#code','1234');p.click('#login button');go(p,'inquiries');check('logout resets mock data','案件化済み' not in p.locator('#content').inner_text());c.close()
+                  c,p=context(b,1024,768);login(p);go(p,'staff');capture(p,'staff','ipad','staff mock view','staff');go(p,'settings');capture(p,'settings','ipad','settings mock view');c.close()
+                  c,p=context(b,390,844);login(p)
+                  for k in ['dashboard','request','member','staff','calendar','documents','settings']:
+                      go(p,k);capture(p,k,'mobile','responsive mock view',k if k in ['request','member','staff'] else 'owner')
+                  go(p,'dashboard');p.click('#r13c-entry');capture(p,'support','mobile','responsive support dialog',full=False);p.click('#r13-tutorial');p.wait_for_selector('#r13c-tour:visible');capture(p,'tour','mobile','responsive tutorial',full=False);c.close();b.close()
+          except Exception as e:
+              errors.append(type(e).__name__+': '+str(e)[:500]); print('Capture stopped:',type(e).__name__,flush=True)
+          cover=out/'gyosei-r10-hero.webp'
+          with Image.open(cover) as im: cover_size=list(im.size)
+          summary={'fixed_main_sha':'c744f340d6227b962fe7304c603cb53105c8f3cf','source_blob':'b708b89633f323679f9f5d230ef8bd5828542db3','branch_sha':os.environ['GITHUB_SHA'],'branch':os.environ['GITHUB_REF_NAME'],'run_id':os.environ['GITHUB_RUN_ID'],'run_attempt':os.environ['GITHUB_RUN_ATTEMPT'],'job_name':os.environ['GITHUB_JOB'],'cover':{'file':cover.name,'source':'systems/gyosei-r10-hero.webp','source_sha':'702e4e499895033f143eb1a8543a6a2d55fcffa1','blob_sha':'7e82ab27ac73c75a90df3ccb68f34751c0a34bc1','sha256':hashlib.sha256(cover.read_bytes()).hexdigest(),'dimensions':cover_size},'images':images,'checks':checks,'passed':sum(x['result']=='PASS' for x in checks),'failed':sum(x['result']=='FAIL' for x in checks),'blocked':blocked,'allowed_local_get':allowed_get,'page_errors':errors,'scope':'isolated original DEMO only; original production API screens not executed; no real auth, LINE or API'}
+          (out/'capture-qa.json').write_text(json.dumps(summary,ensure_ascii=False,indent=2),encoding='utf-8')
+          print(json.dumps({k:summary[k] for k in ['passed','failed','page_errors','blocked']},ensure_ascii=False));print('images',len(images))
+          assert images and not summary['failed'] and not errors and not blocked,'Capture QA failed; inspect evidence, do not publish'
+          PY
+      - name: Upload capture evidence only
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: gyosei-proposal-capture-r2
+          path: capture-evidence/
+          if-no-files-found: error
+          retention-days: 14
