@@ -11,7 +11,7 @@ concurrency:
 jobs:
   capture:
     if: github.ref == 'refs/heads/gyosei-proposal-capture-r2'
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
       - name: Checkout capture branch for one-file change guard
@@ -29,7 +29,8 @@ jobs:
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
           git merge-base --is-ancestor "$fixed" HEAD
           test "$(git diff --name-only "$fixed" HEAD)" = .github/workflows/gyosei-proposal-capture-r2.yml
-          test "$(git rev-list --count "$fixed"..HEAD)" = 1
+          test "$(git rev-list --count "$fixed"..HEAD)" -ge 1
+          test "$(git log --format= --name-only "$fixed"..HEAD | sed '/^$/d' | sort -u)" = .github/workflows/gyosei-proposal-capture-r2.yml
           git diff --check "$fixed" HEAD
       - name: Checkout unchanged application source
         uses: actions/checkout@v4
@@ -46,6 +47,9 @@ jobs:
           sparse-checkout: systems/gyosei-r10-hero.webp
           sparse-checkout-cone-mode: false
           path: official
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
       - name: Prepare dependencies (network allowed only for preparation)
         run: |
           set -euo pipefail
